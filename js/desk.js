@@ -639,7 +639,7 @@ const GROUPS = [['BNSS and CrPC', /^bnss/], ['Evidence: BSA and Evidence Act', /
 function paintLawList(q = '') {
   const ql = q.trim().toLowerCase();
   const keys = Object.keys(LAW).filter((k) => !ql || JSON.stringify(LAW[k]).toLowerCase().includes(ql));
-  $('#lawbody').innerHTML = GROUPS.map(([g, re]) => { const ks = keys.filter((k) => re.test(k)); return ks.length ? `<h3 class="grp">${esc(g)}</h3>${ks.map((k) => lawEntry(k, !!ql && ks.length < 3)).join('')}` : ''; }).join('') || '<p class="muted">Nothing matches.</p>';
+  $('#lawbody').innerHTML = GROUPS.map(([g, re]) => { const ks = keys.filter((k) => re.test(k)); if (g.startsWith('Offences')) ks.sort((x, y) => parseInt(x.slice(3)) - parseInt(y.slice(3)) || x.localeCompare(y)); return ks.length ? `<h3 class="grp">${esc(g)}</h3>${ks.map((k) => lawEntry(k, !!ql && ks.length < 3)).join('')}` : ''; }).join('') || '<p class="muted">Nothing matches.</p>';
 }
 function openLaw(k) {
   const d = $('#law');

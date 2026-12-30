@@ -3,6 +3,8 @@
 // Texts compared word by word with published bare Acts in December 2026. Long sections give the
 // sub-sections in play; the label says exactly which.
 
+import { OFFPAIRS } from './offences.js';
+
 export const LAW = {
   bnss173: {
     t: 's.173 BNSS', old: 's.154 CrPC',
@@ -230,3 +232,12 @@ export const LAW = {
   neogy: { t: 'State of Maharashtra v Tapas D. Neogy (1999)', old: 'Supreme Court', g: 'A bank account suspected to hold proceeds of an offence is "property" and can be seized (frozen) under s.102 CrPC, now s.106 BNSS.' },
   kulkarni: { t: 'CBI v Anupam J. Kulkarni (1992)', old: 'Supreme Court', g: 'Under s.167 CrPC, police custody could be given only within the first 15 days after the first remand. The BNSS wording changes this.' },
 };
+
+// The offences the case turns on: IPC 405-409, 415-424 and 463-477A beside their BNS sections, word for word.
+// Shared with Sanhita Pursuit (data/offences.js). Entries already written above keep their own gist and note.
+for (const o of OFFPAIRS) {
+  const k = 'ipc' + o.key.toLowerCase();
+  const cls = o.pOld ? ` IPC: ${o.pOld}; ${o.cOld}. BNS: ${o.pNew}; ${o.cNew}.` : '';
+  if (LAW[k]) { if (cls && !LAW[k].g.includes('First Schedule')) LAW[k].g += ' First Schedule:' + cls; continue; }
+  LAW[k] = { t: o.ipc.no, old: o.bns.no, g: o.title + '.' + cls, pair: { a: o.bns, b: o.ipc, note: o.note } };
+}

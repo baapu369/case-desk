@@ -157,7 +157,7 @@ export const STEPS = [
     ],
   },
   {
-    id: 'read1', type: 'desk', law: ['ipc420', 'ipc467', 'ipc468', 'ipc471', 'ipc120b'],  advance: 'd1',
+    id: 'read1', type: 'desk', law: ['ipc420', 'ipc463', 'ipc464', 'ipc467', 'ipc468', 'ipc471', 'ipc120b'],  advance: 'd1',
     head: 'Read the file',
     text: 'Six papers came with the complaint. Open each one. Click any line a court would care about to flag it for your case notes. Each paper costs time to read.',
     docs: ['complaint', 'audit', 'stock', 'deed', 'minutes', 'inspection'],
@@ -185,10 +185,23 @@ export const STEPS = [
     ],
   },
   {
+    id: 'minutes_law', type: 'choose', cat: 'legal', at: [2026, 0, 12, 20, 30],
+    head: 'Which forgery is the board minutes?',
+    text: 'Farah reads the minutes of 10 January 2022 aloud. They carry Hemant Mehta\'s signature, six weeks after he left the board. Before the FIR goes in, Mehra wants the minutes placed correctly.',
+    law: ['ipc463', 'ipc464', 'ipc467', 'ipc468', 'ipc471'],
+    options: [
+      { id: 'first', text: 'A false document under the first clause of s.464 IPC: signed so that it would be believed Mehta signed it. Forgery for cheating under s.468, and used as genuine under s.471.', score: { legal: 2 }, fb: 'Right. Someone made the signature intending it to be believed it was made by Mehta, who did not sign it: the first clause of s.464 IPC (s.335(A) BNS). It was made to get the loan, so s.468, and it went to the bank, so s.471.' },
+      { id: 'exp2', text: 'A false document under Explanation 2 to s.464, made in the name of a person who no longer exists.', score: { legal: 0 }, fb: 'Explanation 2 is for a fictitious person, or a dead person made to seem to have signed in his lifetime. Mehta is real and alive; he only left the board. Someone signed as him: the first clause of s.464.' },
+      { id: 'exp1', text: 'Mehta signs his own name, so it is forgery only under Explanation 1 to s.464.', score: { legal: 0 }, fb: 'Explanation 1 covers a man who signs his own name to pass the paper off as another\'s. Here someone else signed as Mehta. That is the first clause of s.464.' },
+      { id: 'none', text: 'Not forgery. Mehta is alive and can be asked; at worst it is a company law lapse.', score: { legal: 0 }, fb: 'Forgery needs a false document made with intent to defraud. Whether Mehta is alive is beside the point. The email of 21 January 2022, if you find it, will show who wanted his signature.' },
+    ],
+    diary: (o) => o.id === 'first' ? 'Board minutes of 10.01.2022: a false document under s.464 IPC; offences under ss.468 and 471 IPC.' : 'Considered how the board minutes of 10.01.2022 should be charged.',
+  },
+  {
     id: 'fir', type: 'draft', at: [2026, 0, 12, 21, 0],
     head: 'Draft the FIR particulars',
     text: 'Fill in the blanks. The Head of Branch signs what you put here.',
-    law: ['art20', 'ipc120b', 'ipc420', 'ipc467', 'ipc468', 'ipc471', 'bnss531', 'pc17a'],
+    law: ['art20', 'ipc120b', 'ipc420', 'ipc467', 'ipc468', 'ipc471', 'ipc405', 'ipc409', 'bnss531', 'pc17a'],
     doc: `<div class="lh"><b>FIRST INFORMATION REPORT</b><span>Central Bureau of Investigation · BS&amp;FB Mumbai · {{rc}}</span></div>
 <p>Date and time of registration: 12.01.2026, 21:00. Procedure: {{proc}}.</p>
 <p>Period of occurrence: {{period}}.</p>
