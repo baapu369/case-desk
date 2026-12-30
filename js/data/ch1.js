@@ -18,6 +18,16 @@ export const CHAPTER = {
     bajaj: 'Kunal Bajaj',
     imm: 'Immigration, T2',
     ps: 'Inspector Farah Khan',
+    narrator: 'Narrator',
+  },
+  roles: {
+    mehra: 'Deputy Inspector General, your supervisor',
+    sood: 'Senior counsel for Kunal Bajaj',
+    bajaj: 'Managing Director, Vyom Agro Exports',
+    judge: 'Judicial Magistrate First Class',
+    ps: 'Your team, CBI',
+    imm: 'Bureau of Immigration',
+    you: 'Investigating officer, CBI',
   },
 };
 
@@ -136,7 +146,7 @@ export const DOCS = {
 // A step's `next` may be a function of the state; `on` runs after it is answered.
 export const STEPS = [
   {
-    id: 'open', type: 'scene', at: [2026, 0, 12, 10, 40], place: 'CBI, Bank Securities and Fraud Branch, Bandra-Kurla Complex',
+    id: 'open', type: 'scene', law: ['bnss173', 'lalita'],  at: [2026, 0, 12, 10, 40], place: 'CBI, Bank Securities and Fraud Branch, Bandra-Kurla Complex',
     lines: [
       ['mehra', 'Sit. Western Meridian Bank has sent us Vyom Agro. Two hundred and twelve crore. An onion-powder exporter from Nashik.'],
       ['you', 'Onion powder for two hundred crore?'],
@@ -147,7 +157,7 @@ export const STEPS = [
     ],
   },
   {
-    id: 'read1', type: 'desk', advance: 'd1',
+    id: 'read1', type: 'desk', law: ['ipc420', 'ipc467', 'ipc468', 'ipc471', 'ipc120b'],  advance: 'd1',
     head: 'Read the file',
     text: 'Six papers came with the complaint. Open each one. Click any line a court would care about to flag it for your case notes. Each paper costs time to read.',
     docs: ['complaint', 'audit', 'stock', 'deed', 'minutes', 'inspection'],
@@ -162,13 +172,13 @@ export const STEPS = [
       { id: 'rc', text: 'Register a Regular Case now: IPC offences, BNSS procedure, against the company, Bajaj, the accountant Rane, unknown bank officials and others.', score: { legal: 3 }, fb: 'Right. The complaint and the audit disclose cognizable offences, so Lalita Kumari requires registration. Bank officials stay "unknown" until s.17A approval allows you to look at the sanction decision.' },
       { id: 'pe', text: 'Hold a 14-day preliminary enquiry under s.173(3) BNSS before registering.', score: { legal: 0 }, fb: 's.173(3) covers only offences punishable with 3 to under 7 years. Forgery of a valuable security under s.467 IPC carries life. The papers already disclose cognizable offences, and every day of delay helps Bajaj.' },
       { id: 'bns', text: 'Register under the BNS: ss.318(4), 336, 338 and 340, since the FIR is being registered after 1 July 2024.', score: { legal: 1 }, fb: 'Procedure follows the date of registration, so BNSS is right. But the offences were committed in 2022 and 2023. Article 20(1) and s.358 BNS mean the IPC governs them.' },
-      { id: 'iyer', text: 'Register, and name Chief Manager Iyer as an accused for sanctioning without inspection.', score: { legal: 1 }, fb: 'Iyer\'s sanction is a decision taken in his official functions. s.17A of the PC Act bars any investigation into it without prior approval of the authority competent to remove him. Keep him as "unknown officials" and seek approval.' },
+      { id: 'iyer', text: 'Register, and name Chief Manager Iyer as an accused for sanctioning without inspection.', score: { legal: 1 }, fb: 'Iyer is a public servant, and his sanction is a decision taken in his official functions. Once you look at him for an offence under the PC Act, s.17A bars any enquiry or investigation into that decision without prior approval of the authority competent to remove him. Keep him among "unknown officials" and seek approval first.' },
     ],
     on: (S, o) => { S.flags.registered = true; S.flags.pe = o.id === 'pe'; },
     diary: (o) => o.id === 'pe' ? 'Decided to hold a preliminary enquiry before registration.' : 'Decided to register a Regular Case on the bank\'s complaint.',
   },
   {
-    id: 'pe_cost', type: 'scene', at: [2026, 0, 12, 18, 45], place: 'DIG\'s office', when: (S) => S.flags.pe,
+    id: 'pe_cost', type: 'scene', law: ['bnss173', 'lalita'],  at: [2026, 0, 12, 18, 45], place: 'DIG\'s office', when: (S) => S.flags.pe,
     lines: [
       ['mehra', 'An enquiry? On a forged sale deed? You\'d be the first officer in this branch to read a s.467 complaint and ask for two more weeks.'],
       ['mehra', 'Register it tonight. I\'ll note that you asked.'],
@@ -178,7 +188,7 @@ export const STEPS = [
     id: 'fir', type: 'draft', at: [2026, 0, 12, 21, 0],
     head: 'Draft the FIR particulars',
     text: 'Fill in the blanks. The Head of Branch signs what you put here.',
-    law: ['art20', 'ipc', 'ipc467', 'bnss531', 'pc17a'],
+    law: ['art20', 'ipc120b', 'ipc420', 'ipc467', 'ipc468', 'ipc471', 'bnss531', 'pc17a'],
     doc: `<div class="lh"><b>FIRST INFORMATION REPORT</b><span>Central Bureau of Investigation · BS&amp;FB Mumbai · {{rc}}</span></div>
 <p>Date and time of registration: 12.01.2026, 21:00. Procedure: {{proc}}.</p>
 <p>Period of occurrence: {{period}}.</p>
@@ -189,7 +199,7 @@ export const STEPS = [
       period: { opts: ['March 2022 to November 2023', 'January 2026', 'November 2025, the date of the fraud declaration'], fix: 'The offence period is when the acts were done, not when the bank declared fraud.' },
       law: { opts: ['IPC, 1860', 'BNS, 2023'], fix: 'Acts done before 1 July 2024 are charged under the IPC.' },
       secs: { opts: ['120B r/w 420, 467, 468 and 471', '420 and 406', '120B r/w 420 only', '409 and 420'], fix: 'Forged deed and minutes used to cheat the bank: 467, 468 and 471, with 420 and conspiracy under 120B. There is no entrustment, so 406 and 409 do not fit.' },
-      a3: { opts: ['Sandeep Rane, Chartered Accountant', 'Hemant Mehta, Independent Director', 'S. Iyer, Chief Manager'], fix: 'Mehta left the board before 10 January 2022. His signature was used, so he is a witness, not an accused. Iyer waits for s.17A approval.' },
+      a3: { opts: ['Sandeep Rane, Chartered Accountant', 'Hemant Mehta, Independent Director', 'S. Iyer, Chief Manager'], fix: 'Mehta left the board before 10 January 2022. His signature was used, so he is a witness, not an accused. Iyer waits for s.17A approval before his sanction can be looked at.' },
       unknown: { opts: ['unknown officials of Western Meridian Bank and other unknown persons', 'no others'], fix: 'Keep unknown officials and others open: the money went to four untraced entities.' },
     },
   },
@@ -211,7 +221,7 @@ export const STEPS = [
     on: (S, sel) => { for (const k of sel) S.flags[k] = true; },
   },
   {
-    id: 'ev_money', type: 'scene', at: [2026, 0, 13, 11, 20], place: 'BS&FB, your desk',
+    id: 'ev_money', type: 'scene', law: ['bnss106', 'neogy'],  at: [2026, 0, 13, 11, 20], place: 'BS&FB, your desk',
     lines: (S) => S.flags.freeze ? [
       ['ps', 'Shree Datta Sahakari Bank confirms the freeze on Sarvam\'s account. Six crore twenty lakh. And sir, someone from Sarvam tried an RTGS to a Dubai account at ten this morning. It bounced.'],
       ['you', 'Report the seizure to the Magistrate today. I want it on record before Sood hears of it.'],
@@ -223,7 +233,7 @@ export const STEPS = [
     on: (S) => { S.flags.moneySafe = !!S.flags.freeze; },
   },
   {
-    id: 'ev_notice', type: 'scene', at: [2026, 0, 13, 17, 0], place: 'BS&FB, your desk', when: (S) => S.flags.n35 && !S.flags.arrested,
+    id: 'ev_notice', type: 'scene', law: ['bnss35', 'antil26'],  at: [2026, 0, 13, 17, 0], place: 'BS&FB, your desk', when: (S) => S.flags.n35 && !S.flags.arrested,
     lines: [
       ['ps', 'Reply to your notice, from Sood\'s chambers. Mr Bajaj is unwell and asks for two weeks.'],
       ['you', 'Unwell.'],
@@ -231,7 +241,7 @@ export const STEPS = [
     ],
   },
   {
-    id: 'arrest_early', type: 'scene', at: [2026, 0, 12, 23, 30], place: 'Bajaj\'s flat, Worli', when: (S) => S.flags.arrest,
+    id: 'arrest_early', type: 'scene', law: ['bnss35', 'bnss47', 'mihir'],  at: [2026, 0, 12, 23, 30], place: 'Bajaj\'s flat, Worli', when: (S) => S.flags.arrest,
     lines: [
       ['bajaj', 'At midnight? I\'ve been answering the bank\'s letters for a year.'],
       ['you', 'Mr Bajaj, you are under arrest in RC 0072026E0003.'],
@@ -256,7 +266,7 @@ export const STEPS = [
     diary: () => 'Searched the flat of A-2 at Worli under s.185 BNSS. Laptop and phone seized, hash values recorded.',
   },
   {
-    id: 'search_find', type: 'scene', at: [2026, 0, 14, 11, 40], place: 'Bajaj\'s flat, Worli', when: (S) => S.flags.search,
+    id: 'search_find', type: 'scene', law: ['bnss185', 'bnss105', 'bsa63'],  at: [2026, 0, 14, 11, 40], place: 'Bajaj\'s flat, Worli', when: (S) => S.flags.search,
     lines: [
       ['ps', 'Sir, the laptop. Two things you\'ll want. An email to Rane from January 2022, and a ticket booked on Monday night.'],
       ['you', 'The night we registered.'],
@@ -265,7 +275,7 @@ export const STEPS = [
     ],
   },
   {
-    id: 'read2', type: 'desk', when: (S) => S.flags.searched,
+    id: 'read2', type: 'desk', law: ['bsa63'],  when: (S) => S.flags.searched,
     head: 'Read what you seized',
     text: 'The printouts from Bajaj\'s laptop are in the file. Flag what matters: Sood will ask where every claim in your remand papers comes from.',
     docs: ['email'],
@@ -293,7 +303,7 @@ export const STEPS = [
     on: (S) => { S.flags.fled = true; },
   },
   {
-    id: 'held', type: 'scene', at: [2026, 0, 16, 1, 50], place: 'Terminal 2, Mumbai', when: (S) => S.flags.loc && !S.flags.arrested,
+    id: 'held', type: 'scene', law: ['bnss35', 'bnss47', 'mihir', 'bnss58'],  at: [2026, 0, 16, 1, 50], place: 'Terminal 2, Mumbai', when: (S) => S.flags.loc && !S.flags.arrested,
     lines: [
       ['imm', 'Sir, your LOC subject is with us. Kunal Bajaj, booked to Dubai at 03:15. We\'re holding him at the counter.'],
       ['you', 'Hold him. We\'re twenty minutes out.'],

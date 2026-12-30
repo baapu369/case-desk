@@ -1,6 +1,8 @@
-// Case Desk engine. Reads one chapter's data and runs it.
+// Case Desk engine. Reads one chapter's data and runs it: papers, decisions, voiced scenes,
+// the law desk with full bare text, and the supervisor's review.
 import { CHAPTER as C, CLUES, DOCS, STEPS, REVIEW } from './data/ch1.js';
 import { LAW } from './data/law.js';
+import * as V from './voice.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,6 +11,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const ms = (a) => Array.isArray(a) ? new Date(a[0], a[1], a[2], a[3] || 0, a[4] || 0).getTime() : a;
 const pad = (n) => String(n).padStart(2, '0');
+const PORTRAIT = { mehra: 1, sood: 1, bajaj: 1, judge: 1, ps: 1 };
 
 // Seeded shuffle so the order of answers is mixed but stays put on reload.
 function mix(arr, seed) {
@@ -44,17 +47,21 @@ function load() {
   } catch (e) { return null; }
 }
 
+// ---------- portraits (drawn, or a photo the player chose) ----------
+function photo(k) { try { return localStorage.getItem('caseDesk.photo.' + k); } catch (e) { return null; } }
+function face(k, cls = '') {
+  const src = photo(k) || (PORTRAIT[k] ? `img/${k}.svg` : null);
+  const name = C.cast[k] || k;
+  if (!src) return `<div class="face none ${cls}" aria-hidden="true"><span>${esc(name.split(/[ ,]/).filter(Boolean).map((w) => w[0]).slice(0, 2).join(''))}</span></div>`;
+  return `<div class="face ${cls}"><img src="${esc(src)}" alt="${esc(name)}"></div>`;
+}
+
 // ---------- scoring ----------
-function add(cat, got, max) {
-  const c = S.score[cat] || (S.score[cat] = [0, 0]);
-  c[0] += got; c[1] += max;
-}
-function addObj(got = {}, max = {}) {
-  const cats = new Set([...Object.keys(got), ...Object.keys(max)]);
-  for (const k of cats) add(k, got[k] || 0, max[k] || 0);
-}
+function add(cat, got, max) { const c = S.score[cat] || (S.score[cat] = [0, 0]); c[0] += got; c[1] += max; }
+function addObj(got = {}, max = {}) { for (const k of new Set([...Object.keys(got), ...Object.keys(max)])) add(k, got[k] || 0, max[k] || 0); }
 function note(step, text, good) { S.notes.push({ step, text, good }); }
 function diary(text) { S.diary.push({ t: S.clock, text }); }
+const sum = (o = {}) => Object.values(o).reduce((a, b) => a + b, 0);
 
 // ---------- step order ----------
 const byId = Object.fromEntries(STEPS.map((s) => [s.id, s]));
@@ -68,11 +75,7 @@ function nextStep() {
   if (!left.length) return null;
   if (timeOf(left[0]) == null) return left[0];
   let best = null;
-  for (const st of left) {
-    const t = timeOf(st);
-    if (t == null) break;
-    if (!best || t < timeOf(best)) best = st;
-  }
+  for (const st of left) { const t = timeOf(st); if (t == null) break; if (!best || t < timeOf(best)) best = st; }
   return best;
 }
 function finish(id) {
@@ -82,7 +85,6 @@ function finish(id) {
 }
 function go() {
   let st = S.cur ? byId[S.cur] : nextStep();
-  // Skip steps that no longer apply.
   while (st && st.when && !st.when(S)) { S.done.push(st.id); S.cur = null; st = nextStep(); }
   if (!st) return;
   if (S.cur !== st.id) {
@@ -96,14 +98,15 @@ function go() {
 // ---------- rendering ----------
 let view = 'step';
 let openDoc = null;
-let lawOpen = null;
+let played = ''; // key of the last thing voiced, so a re-render does not replay it
 
 const txt = (v) => (typeof v === 'function' ? v(S) : v);
 const who = (k) => C.cast[k] || k;
 
-function lawChips(keys = []) {
+function lawChip(k) { const L = LAW[k]; return `<button class="chip" data-law="${k}">${esc(L.t)}${L.old && L.old !== 'new' && !/Court|Bench|J$|JJ$|Constitution|savings|added/.test(L.old) ? ` <span>${esc(L.old)}</span>` : ''}</button>`; }
+function strip(keys = []) {
   if (!keys.length) return '';
-  return `<div class="chips">${keys.map((k) => `<button class="chip" data-law="${k}">${esc(LAW[k].t)}</button>`).join('')}</div>`;
+  return `<div class="strip" aria-label="Sections under discussion"><span class="lbl">In play</span>${keys.map(lawChip).join('')}</div>`;
 }
 
 function deadline() {
@@ -123,6 +126,10 @@ function header() {
   $('#due').textContent = d.t;
   $('#due').className = 'due' + (d.hot ? ' hot' : '') + (d.bad ? ' bad' : '');
   $('#chap').textContent = `Chapter ${C.no} · ${C.stage}`;
+  const p = $('#pause');
+  p.textContent = V.paused() ? 'Resume' : 'Pause';
+  p.setAttribute('aria-pressed', V.paused());
+  p.disabled = !V.ready();
 }
 
 function tray() {
@@ -130,15 +137,12 @@ function tray() {
   $('#tray').innerHTML = `<h2>The file</h2><ul class="docs">${docs.map(([k, d]) => {
     const n = [...S.marked].filter((m) => m.startsWith(k + ':')).length;
     return `<li><button data-doc="${k}" class="${openDoc === k ? 'on' : ''}"><b>${esc(d.title)}</b><span>${esc(d.kind)} · ${esc(d.date)}${S.read.has(k) ? '' : ' · <i>unread</i>'}${n ? ` · ${n} flagged` : ''}</span></button></li>`;
-  }).join('')}</ul><button class="lawbtn" data-law="*">Law desk</button>`;
+  }).join('')}</ul><button class="lawbtn" data-law="*">Law desk: full bare text</button>
+  <h2 class="cast">The people</h2><ul class="castlist">${['mehra', 'ps', 'bajaj', 'sood', 'judge'].map((k) => `<li>${face(k, 'sm')}<span>${esc(C.cast[k])}<i>${esc(C.roles[k])}</i></span></li>`).join('')}</ul>`;
 }
 
 function notes() {
-  const flagged = [...S.marked].map((m) => {
-    const [doc, id] = m.split(':');
-    const clue = CLUES[id];
-    return clue ? `<li>${esc(clue.label)}</li>` : '';
-  }).join('');
+  const flagged = [...S.marked].map((m) => { const clue = CLUES[m.split(':')[1]]; return clue ? `<li>${esc(clue.label)}</li>` : ''; }).join('');
   const others = [...S.marked].filter((m) => !CLUES[m.split(':')[1]]).length;
   $('#notes').innerHTML = `<h2>Case notes</h2>${flagged ? `<ul class="flags">${flagged}</ul>` : '<p class="muted">Nothing flagged yet. Click a line in any paper to flag it.</p>'}${others ? `<p class="muted">${others} other line${others > 1 ? 's' : ''} flagged.</p>` : ''}
   <h2>Case diary</h2>${S.diary.length ? `<ol class="diary">${S.diary.map((d) => `<li><time>${esc(S.fmt(d.t))}</time>${esc(d.text)}</li>`).join('')}</ol>` : '<p class="muted">No entries yet.</p>'}`;
@@ -154,13 +158,24 @@ function docHTML(k) {
   return `<div class="docbar"><button class="back" data-back>Back to the case</button><span>${esc(d.kind)} · ${esc(d.date)}</span></div><article class="paper">${body}</article><p class="hint">Click a line to flag it. Click again to clear it.</p>`;
 }
 
+function voiceBanner() {
+  if (V.ready() || !V.prefsGet().on || S.sub.noBanner) return '';
+  return `<div class="banner"><p>Voices work in Microsoft Edge, which has Indian English voices. In this browser the case runs as text.</p><button class="ghost" data-set>Choose voices</button></div>`;
+}
+
 function stage() {
   const el = $('#stage');
   if (view === 'doc' && openDoc) { el.innerHTML = docHTML(openDoc); el.scrollTop = 0; return; }
   if (!S.started) { el.innerHTML = cover(); return; }
   const st = byId[S.cur];
   if (!st) { el.innerHTML = ''; return; }
-  el.innerHTML = R[st.type](st);
+  el.innerHTML = voiceBanner() + strip(inPlay(st)) + R[st.type](st);
+  after(st);
+}
+function inPlay(st) {
+  const k = [...(st.law || [])];
+  if (st.type === 'court' && st.rounds[S.sub.r || 0]) for (const x of st.rounds[S.sub.r || 0].law || []) if (!k.includes(x)) k.push(x);
+  return k;
 }
 
 function render() { header(); tray(); notes(); stage(); }
@@ -176,22 +191,48 @@ function cover() {
       <h1>${esc(C.title)}</h1>
       <p class="case">${esc(C.caseName)} · ₹212.64 crore</p>
       <div class="red">SECRET</div>
-      <p>A bank fraud complaint has reached your desk. Over the next four days you will register the case, choose your first moves, make an arrest and defend it before a Magistrate. Every choice goes into the case diary, and the accused's counsel will read all of it.</p>
-      <p class="muted">Chapter ${C.no} of the case: ${esc(C.stage)}. A work of fiction. The law is real and current as of December 2026.</p>
+      <div class="faces">${['mehra', 'bajaj', 'sood'].map((k) => face(k, 'md')).join('')}</div>
+      <p>A bank fraud complaint has reached your desk. Over four days you will register the case, choose your first moves, make an arrest and defend it before a Magistrate. Every choice goes into the case diary, and the accused's counsel will read all of it.</p>
+      <p class="muted">Chapter ${C.no}: ${esc(C.stage)}. The people and the case are made up. The law is real and current as of December 2026. ${V.hasIndian() ? 'Voices are on.' : 'Open it in Microsoft Edge to hear the voices.'}</p>
       <button class="primary" id="begin">${S.done.length ? 'Resume the case' : 'Open the file'}</button>
       ${S.done.length ? '<button class="ghost" id="restart">Start over</button>' : ''}
     </div></div>`;
 }
 
+function words(t, n = -1) {
+  // Split a line into word spans so the spoken word can be lit up.
+  let i = 0;
+  return t.split(/(\s+)/).map((w) => { const s = i; i += w.length; return /\s/.test(w) ? w : `<span class="w" data-at="${s}">${esc(w)}</span>`; }).join('');
+}
+
+function lineHTML(w, t, cls = '') {
+  return `<div class="line ${w === 'you' ? 'me' : ''} ${w === 'judge' ? 'bench' : ''} ${cls}"><b>${esc(who(w))}</b><p>${esc(t)}</p></div>`;
+}
+
+function speaker(w, t, id) {
+  return `<div class="speaker ${w === 'you' ? 'me' : ''}" id="${id}">
+    ${w === 'you' ? '<div class="face none big"><span>You</span></div>' : face(w, 'big')}
+    <div class="said"><b>${esc(who(w))}</b>${C.roles[w] ? `<i>${esc(C.roles[w])}</i>` : ''}<p class="sub">${words(t)}</p></div></div>`;
+}
+
+function controls(more, endAct, endLabel) {
+  const v = V.ready();
+  return `<div class="act">${more ? `<button class="primary" data-act="more">${v ? 'Next line' : 'Continue'}</button>` : `<button class="primary" data-act="${endAct}">${endLabel}</button>`}
+    ${v ? '<button class="ghost" data-act="replay">Hear it again</button>' : ''}
+    ${more ? '<button class="ghost" data-act="all">Show all</button>' : ''}</div>`;
+}
+
 R.scene = (st) => {
   const lines = txt(st.lines);
-  const n = S.sub.n || 1;
-  const shown = lines.slice(0, n);
+  const n = Math.min(S.sub.n || 1, lines.length);
+  const prev = lines.slice(0, n - 1);
+  const [w, t] = lines[n - 1];
   const more = n < lines.length;
   return `<div class="scene">
     <p class="slug">${esc(txt(st.place) || '')} · ${esc(S.fmt(S.clock))}</p>
-    ${shown.map(([w, t], i) => `<div class="line ${w === 'you' ? 'me' : ''}${i === n - 1 ? ' new' : ''}"><b>${esc(who(w))}</b><p>${esc(t)}</p></div>`).join('')}
-    <div class="act"><button class="primary" data-act="${more ? 'more' : 'endscene'}">${more ? 'Continue' : 'Go on'}</button>${more ? '<button class="ghost" data-act="all">Show all</button>' : ''}</div>
+    ${prev.length ? `<div class="log">${prev.map(([a, b]) => lineHTML(a, b)).join('')}</div>` : ''}
+    ${speaker(w, t, 'now')}
+    ${controls(more, 'endscene', 'Go on')}
   </div>`;
 };
 
@@ -204,26 +245,27 @@ R.desk = (st) => {
   </div>`;
 };
 
-function verdict(kind) {
-  return { good: 'Sound', part: 'Partly right', bad: 'Wrong' }[kind];
+const verdict = (k) => ({ good: 'Sound', part: 'Partly right', bad: 'Wrong' }[k]);
+
+function remark(text) {
+  return `<div class="remark">${face('mehra', 'sm')}<div><b>DIG Mehra</b><p id="fbtxt">${words(text)}</p></div></div>`;
 }
 
 R.choose = (st) => {
   const pick = S.sub.pick;
   const opts = mix(st.options, st.id);
   if (!pick) {
-    return `<div class="panel"><p class="slug">${esc(S.fmt(S.clock))}</p><h2>${esc(st.head)}</h2><p>${esc(txt(st.text))}</p>
-    <div class="opts">${opts.map((o) => `<button class="opt" data-pick="${o.id}">${esc(o.text)}</button>`).join('')}</div>${lawChips(st.law)}</div>`;
+    return `<div class="panel"><p class="slug">${esc(S.fmt(S.clock))}</p><h2>${esc(st.head)}</h2><p id="ask">${esc(txt(st.text))}</p>
+    <div class="opts">${opts.map((o) => `<button class="opt" data-pick="${o.id}">${esc(o.text)}</button>`).join('')}</div></div>`;
   }
   const o = st.options.find((x) => x.id === pick);
   const best = Math.max(...st.options.map((x) => sum(x.score)));
   const k = sum(o.score) >= best ? 'good' : sum(o.score) > 0 ? 'part' : 'bad';
   return `<div class="panel"><h2>${esc(st.head)}</h2>
     <div class="opts">${opts.map((x) => `<div class="opt done${x.id === pick ? ' me ' + k : ''}">${esc(x.text)}</div>`).join('')}</div>
-    <div class="fb ${k}"><b>${verdict(k)}</b><p>${esc(o.fb)}</p></div>${lawChips(st.law)}
+    <div class="fb ${k}"><b>${verdict(k)}</b></div>${remark(o.fb)}
     <div class="act"><button class="primary" data-act="next">Continue</button></div></div>`;
 };
-const sum = (o = {}) => Object.values(o).reduce((a, b) => a + b, 0);
 
 R.pick = (st) => {
   const sel = S.sub.sel || [];
@@ -231,16 +273,16 @@ R.pick = (st) => {
   if (!S.sub.ok) {
     return `<div class="panel"><p class="slug">${esc(S.fmt(S.clock))}</p><h2>${esc(st.head)}</h2><p>${esc(st.text)}</p>
     <div class="opts">${opts.map((o) => `<button class="opt tick${sel.includes(o.id) ? ' sel' : ''}" data-tog="${o.id}" aria-pressed="${sel.includes(o.id)}">${esc(o.text)}</button>`).join('')}</div>
-    ${lawChips(st.law)}
     <div class="act"><button class="primary" data-act="confirm" ${sel.length === st.max ? '' : 'disabled'}>Commit the team</button><span class="muted">${sel.length} of ${st.max} chosen</span></div></div>`;
   }
+  const ok = sel.every((x) => st.best.includes(x));
   return `<div class="panel"><h2>${esc(st.head)}</h2>
     <div class="opts">${opts.map((o) => {
       const me = sel.includes(o.id), good = st.best.includes(o.id);
       const k = me ? (good ? 'good' : 'bad') : (good ? 'miss' : '');
       return `<div class="opt done ${k}">${esc(o.text)}${k === 'miss' ? '<em>You left this out</em>' : ''}</div>`;
     }).join('')}</div>
-    <div class="fb ${sel.every((x) => st.best.includes(x)) ? 'good' : 'part'}"><b>${sel.every((x) => st.best.includes(x)) ? 'Sound' : 'Partly right'}</b><p>${esc(st.fb)}</p></div>
+    <div class="fb ${ok ? 'good' : 'part'}"><b>${ok ? 'Sound' : 'Partly right'}</b></div>${remark(st.fb)}
     <div class="act"><button class="primary" data-act="next">Continue</button></div></div>`;
 };
 
@@ -250,16 +292,18 @@ R.check = (st) => {
   if (!S.sub.ok) {
     return `<div class="panel"><p class="slug">${esc(S.fmt(S.clock))}</p><h2>${esc(st.head)}</h2><p>${esc(txt(st.text))}</p>
     <div class="opts">${opts.map((o) => `<button class="opt tick${sel.includes(o.id) ? ' sel' : ''}" data-tog="${o.id}" aria-pressed="${sel.includes(o.id)}">${esc(o.text)}</button>`).join('')}</div>
-    ${lawChips(st.law)}
     <div class="act"><button class="primary" data-act="confirm" ${sel.length ? '' : 'disabled'}>Done</button><span class="muted">Tick all that apply</span></div></div>`;
   }
+  const right = st.options.filter((o) => o.ok).map((o) => o.id);
+  const hits = sel.filter((x) => right.includes(x)).length, wrong = sel.filter((x) => !right.includes(x)).length;
   return `<div class="panel"><h2>${esc(st.head)}</h2>
     <div class="opts">${opts.map((o) => {
       const me = sel.includes(o.id);
       const k = me ? (o.ok ? 'good' : 'bad') : (o.ok ? 'miss' : '');
       const why = me && !o.ok ? `<em>${esc(o.why)}</em>` : (k === 'miss' ? '<em>You left this out</em>' : '');
       return `<div class="opt done ${k}">${esc(o.text)}${why}</div>`;
-    }).join('')}</div>${lawChips(st.law)}
+    }).join('')}</div>
+    <div class="fb ${hits === right.length && !wrong ? 'good' : 'part'}"><b>${hits} of ${right.length} steps done${wrong ? `, ${wrong} wrong` : ''}</b></div>
     <div class="act"><button class="primary" data-act="next">Continue</button></div></div>`;
 };
 
@@ -270,66 +314,70 @@ function fillDoc(st, sel, checked) {
     if (extra[k] != null) return `<b>${esc(extra[k])}</b>`;
     const b = st.blanks[k];
     if (!b) return '';
-    if (checked) {
-      const ok = sel[k] === b.opts[0];
-      return `<span class="blank ${ok ? 'good' : 'bad'}">${esc(sel[k] || '(blank)')}</span>`;
-    }
-    const opts = mix(b.opts, st.id + k);
-    return `<select class="blank" id="b-${k}" data-blank="${k}"><option value="">Choose…</option>${opts.map((o) => `<option${sel[k] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    if (checked) return `<span class="blank ${sel[k] === b.opts[0] ? 'good' : 'bad'}">${esc(sel[k] || '(blank)')}</span>`;
+    return `<select class="blank" id="b-${k}" data-blank="${k}"><option value="">Choose…</option>${mix(b.opts, st.id + k).map((o) => `<option${sel[k] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   });
 }
 
 R.draft = (st) => {
   const sel = S.sub.sel || {};
   const keys = Object.keys(st.blanks);
-  const full = keys.every((k) => sel[k]);
   if (!S.sub.ok) {
     return `<div class="panel"><p class="slug">${esc(S.fmt(S.clock))}</p><h2>${esc(st.head)}</h2><p>${esc(st.text)}</p>
-    <article class="paper form">${fillDoc(st, sel, false)}</article>${lawChips(st.law)}
-    <div class="act"><button class="primary" data-act="confirm" ${full ? '' : 'disabled'}>Sign and submit</button><span class="muted">${keys.filter((k) => sel[k]).length} of ${keys.length} filled</span></div></div>`;
+    <article class="paper form">${fillDoc(st, sel, false)}</article>
+    <div class="act"><button class="primary" data-act="confirm" ${keys.every((k) => sel[k]) ? '' : 'disabled'}>Sign and submit</button><span class="muted">${keys.filter((k) => sel[k]).length} of ${keys.length} filled</span></div></div>`;
   }
   const wrong = keys.filter((k) => sel[k] !== st.blanks[k].opts[0]);
   return `<div class="panel"><h2>${esc(st.head)}</h2>
     <article class="paper form">${fillDoc(st, sel, true)}</article>
     <div class="fb ${wrong.length ? 'part' : 'good'}"><b>${wrong.length ? `${keys.length - wrong.length} of ${keys.length} right` : 'Clean draft'}</b>
     ${wrong.map((k) => `<p><b>Should read:</b> ${esc(st.blanks[k].opts[0])}. ${esc(st.blanks[k].fix)}</p>`).join('') || '<p>Every particular is right.</p>'}</div>
-    ${lawChips(st.law)}<div class="act"><button class="primary" data-act="next">Continue</button></div></div>`;
+    <div class="act"><button class="primary" data-act="next">Continue</button></div></div>`;
 };
 
-R.court = (st) => {
-  const log = S.sub.log || [];
+// The court as one running transcript; lines are voiced in order and the replies appear after.
+function courtLines(st) {
+  const out = [...st.intro];
+  for (const e of S.sub.log || []) out.push(...e);
   const r = S.sub.r || 0;
-  const ended = S.sub.ended;
+  if (!S.sub.ended && r < st.rounds.length) out.push(['sood', st.rounds[r].say]);
+  return out;
+}
+R.court = (st) => {
+  const lines = courtLines(st);
+  const heard = V.ready() ? Math.min(S.sub.heard || 0, lines.length) : lines.length;
+  const cur = Math.min(heard, lines.length - 1);
+  const r = S.sub.r || 0;
   const round = st.rounds[r];
-  const intro = st.intro.map(([w, t]) => line(w, t)).join('');
-  const past = log.map((e) => e.map(([w, t]) => line(w, t)).join('')).join('');
-  let tail;
-  if (ended || r >= st.rounds.length) {
-    tail = `<div class="act"><button class="primary" data-act="endcourt">${S.flags.released ? 'Leave the court' : 'Court rises'}</button></div>`;
-  } else {
-    tail = `${line('sood', round.say)}<p class="cue">Your reply:</p>
-      <div class="opts">${mix(round.options.filter((o) => !o.when || o.when(S)), st.id + r).map((o) => `<button class="opt" data-reply="${o.id}">${esc(o.text)}</button>`).join('')}</div>${lawChips(round.law)}`;
-  }
-  return `<div class="scene court"><p class="slug">${esc(st.place)} · ${esc(S.fmt(S.clock))}</p>${intro}${past}${tail}</div>`;
+  let tail = '';
+  const allHeard = heard >= lines.length;
+  if (allHeard) {
+    if (S.sub.ended || r >= st.rounds.length) tail = `<div class="act"><button class="primary" data-act="endcourt">${S.flags.released ? 'Leave the court' : 'Court rises'}</button></div>`;
+    else tail = `<p class="cue">Your reply:</p><div class="opts">${mix(round.options.filter((o) => !o.when || o.when(S)), st.id + r).map((o) => `<button class="opt" data-reply="${o.id}">${esc(o.text)}</button>`).join('')}</div>`;
+  } else tail = controls(true, '', '').replace('data-act="more"', 'data-act="courtnext"').replace(/<button class="ghost" data-act="all">Show all<\/button>/, '<button class="ghost" data-act="courtall">Skip to my reply</button>');
+  const shown = allHeard ? lines : lines.slice(0, cur);
+  const last = allHeard ? null : lines[cur];
+  return `<div class="scene court"><p class="slug">${esc(st.place)} · ${esc(S.fmt(S.clock))}</p>
+    <div class="bench-row">${face('judge', 'md')}${face('sood', 'md')}</div>
+    <div class="log">${(allHeard ? shown.slice(0, -1) : shown).map(([w, t]) => lineHTML(w, t)).join('')}</div>
+    ${allHeard ? speaker(...lines[lines.length - 1], 'now') : speaker(last[0], last[1], 'now')}
+    ${tail}</div>`;
 };
-function line(w, t, cls = '') { return `<div class="line ${w === 'you' ? 'me' : ''} ${w === 'judge' ? 'bench' : ''} ${cls}"><b>${esc(who(w))}</b><p>${esc(t)}</p></div>`; }
 
 R.calc = (st) => {
   const ans = S.sub.ans || {};
-  return `<div class="panel"><h2>${esc(st.head)}</h2><p>${esc(txt(st.text))}</p>
+  return `<div class="panel"><h2>${esc(st.head)}</h2><p id="ask">${esc(txt(st.text))}</p>
     ${st.qs.map((q) => {
       const right = q.right(S); const a = ans[q.id];
-      const opts = mix(q.opts(S), st.id + q.id);
-      return `<div class="q"><p><b>${esc(q.q)}</b></p><div class="opts row">${opts.map((o) => {
+      return `<div class="q"><p><b>${esc(q.q)}</b></p><div class="opts row">${mix(q.opts(S), st.id + q.id).map((o) => {
         const k = a ? (o === right ? 'good' : (o === a ? 'bad' : '')) : '';
         return a ? `<div class="opt done ${k}">${esc(o)}</div>` : `<button class="opt" data-ans="${q.id}" data-v="${esc(o)}">${esc(o)}</button>`;
       }).join('')}</div>${a ? `<div class="fb ${a === right ? 'good' : 'bad'}"><b>${a === right ? 'Right' : 'Wrong'}</b><p>${esc(q.fix)}</p></div>` : ''}</div>`;
     }).join('')}
-    ${lawChips(st.law)}
     <div class="act"><button class="primary" data-act="next" ${st.qs.every((q) => ans[q.id]) ? '' : 'disabled'}>Continue</button></div></div>`;
 };
 
-R.review = () => {
+function reviewData() {
   const avail = Object.entries(CLUES).filter(([, c]) => !DOCS[c.doc].hidden || S.unlock.includes(c.doc));
   const got = avail.filter(([id]) => S.found.has(id));
   const sc = JSON.parse(JSON.stringify(S.score));
@@ -345,21 +393,64 @@ R.review = () => {
   if (S.flags.fled) { grade = 'Adverse remarks'; lead = 'The main accused left the country on the fourth night. Everything else in this file is now a request to another government.'; }
   else if (S.flags.released) { grade = 'Adverse remarks'; lead = 'The court released the accused on the first point Sood raised. The arrest was lawful in substance and lost on paper.'; }
   else lead = S.flags.pc >= 7 ? `The accused is in police custody for ${S.flags.pc} days on specific grounds the court accepted.` : S.flags.pc ? `The court gave only ${S.flags.pc} days of police custody.` : 'The court refused police custody. He is in judicial custody.';
-  const missed = avail.filter(([id]) => !S.found.has(id));
-  const bad = S.notes.filter((n) => !n.good);
+  return { avail, cats, pct, all, grade, lead, missed: avail.filter(([id]) => !S.found.has(id)), bad: S.notes.filter((n) => !n.good) };
+}
+R.review = () => {
+  const d = reviewData();
   return `<div class="panel review"><article class="paper memo">
     <div class="lh"><b>CENTRAL BUREAU OF INVESTIGATION</b><span>Office of the DIG, Bank Securities and Fraud Branch, Mumbai</span></div>
     <p class="ref">Supervisory note · ${esc(C.rc)} · ${esc(S.fmtDay(S.clock))}</p>
-    <p class="grade">${esc(grade)}<span>${all} / 100</span></p>
-    <p>${esc(lead)}</p>
-    <table class="t sc">${cats.map((k) => `<tr><td>${esc(REVIEW.cats[k])}</td><td><div class="bar"><i style="width:${pct(k)}%"></i></div></td><td>${pct(k)}</td></tr>`).join('')}</table>
-    ${bad.length ? `<h3>Where the file is weak</h3><ol>${bad.map((n) => `<li>${esc(n.text)}</li>`).join('')}</ol>` : '<h3>No weak points recorded.</h3>'}
-    ${missed.length ? `<h3>What you did not flag</h3><ul>${missed.map(([, c]) => `<li>${esc(c.label)}</li>`).join('')}</ul>` : ''}
+    <p class="grade">${esc(d.grade)}<span>${d.all} / 100</span></p>
+    <p id="ask">${esc(d.lead)}</p>
+    <table class="t sc">${d.cats.map((k) => `<tr><td>${esc(REVIEW.cats[k])}</td><td><div class="bar"><i style="width:${d.pct(k)}%"></i></div></td><td>${d.pct(k)}</td></tr>`).join('')}</table>
+    ${d.bad.length ? `<h3>Where the file is weak</h3><ol>${d.bad.map((n) => `<li>${esc(n.text)}</li>`).join('')}</ol>` : '<h3>No weak points recorded.</h3>'}
+    ${d.missed.length ? `<h3>What you did not flag</h3><ul>${d.missed.map(([, c]) => `<li>${esc(c.label)}</li>`).join('')}</ul>` : ''}
     <h3>For the next stage</h3><ul>${REVIEW.carry.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
     <p class="sign">${esc(REVIEW.by)}</p>
   </article>
   <div class="act"><button class="primary" id="restart">Play the chapter again</button><span class="muted">Chapter 2, investigation and the charge sheet, follows from this file.</span></div></div>`;
 };
+
+// ---------- voice after each render ----------
+function lightWord(el, at) {
+  if (!el) return;
+  let hit = null;
+  for (const w of el.querySelectorAll('.w')) { if (+w.dataset.at <= at) hit = w; else break; }
+  for (const w of el.querySelectorAll('.w.on')) w.classList.remove('on');
+  if (hit) { hit.classList.add('on'); hit.scrollIntoView?.({ block: 'nearest' }); }
+}
+function voice(key, text, w, el, then) {
+  if (!V.ready() || played === key) return;
+  played = key;
+  header();
+  V.say(text, w, (at) => lightWord(el, at)).then((ok) => { header(); if (ok && then) then(); });
+}
+function after(st) {
+  if (view !== 'step') return;
+  const now = $('#now .sub');
+  if (st.type === 'scene') {
+    const lines = txt(st.lines); const n = Math.min(S.sub.n || 1, lines.length);
+    voice(`${st.id}:${n}`, lines[n - 1][1], lines[n - 1][0], now, () => {
+      if (S.cur !== st.id) return;
+      if (n < lines.length) setTimeout(() => { if (S.cur === st.id && (S.sub.n || 1) === n) { S.sub.n = n + 1; save(); stage(); } }, 450);
+    });
+  } else if (st.type === 'court') {
+    const lines = courtLines(st); const h = S.sub.heard || 0;
+    if (h < lines.length) {
+      voice(`${st.id}:${h}:${lines.length}`, lines[h][1], lines[h][0], now, () => {
+        if (S.cur !== st.id) return;
+        setTimeout(() => { if (S.cur === st.id && (S.sub.heard || 0) === h) { S.sub.heard = h + 1; save(); stage(); } }, 350);
+      });
+    }
+  } else if (st.type === 'review') {
+    const d = reviewData();
+    voice(`${st.id}:lead`, `${d.grade}. ${d.lead}`, 'mehra', $('#ask'));
+  } else {
+    const fb = $('#fbtxt');
+    if (fb) voice(`${st.id}:fb`, fb.textContent, 'mehra', fb);
+    else if ($('#ask')) voice(`${st.id}:ask`, `${st.head}. ${$('#ask').textContent}`, 'narrator', null);
+  }
+}
 
 // ---------- actions ----------
 function resolveChoose(st, id) {
@@ -373,14 +464,11 @@ function resolveChoose(st, id) {
   if (st.diary) diary(st.diary(o, S));
   S.sub.pick = id;
 }
-
 function resolvePick(st, sel) {
   const got = {}, max = {};
-  for (const o of st.options) {
-    for (const [k, v] of Object.entries(o.score || {})) {
-      if (sel.includes(o.id)) got[k] = (got[k] || 0) + v;
-      if (st.best.includes(o.id)) max[k] = (max[k] || 0) + Math.max(0, v);
-    }
+  for (const o of st.options) for (const [k, v] of Object.entries(o.score || {})) {
+    if (sel.includes(o.id)) got[k] = (got[k] || 0) + v;
+    if (st.best.includes(o.id)) max[k] = (max[k] || 0) + Math.max(0, v);
   }
   addObj(got, max);
   const ok = sel.every((x) => st.best.includes(x));
@@ -388,7 +476,6 @@ function resolvePick(st, sel) {
   if (st.on) st.on(S, sel);
   diary('First moves: ' + sel.map((x) => st.options.find((o) => o.id === x).text.replace(/\.$/, '')).join('; ') + '.');
 }
-
 function resolveCheck(st, sel) {
   const right = st.options.filter((o) => o.ok).map((o) => o.id);
   const hits = sel.filter((x) => right.includes(x)).length;
@@ -403,57 +490,69 @@ function resolveCheck(st, sel) {
   if (st.on) st.on(S, ok, sel);
   if (st.diary) diary(st.diary(S));
 }
-
 function resolveDraft(st, sel) {
-  const keys = Object.keys(st.blanks);
-  for (const k of keys) {
-    const b = st.blanks[k];
-    const ok = sel[k] === b.opts[0];
+  for (const k of Object.keys(st.blanks)) {
+    const b = st.blanks[k]; const ok = sel[k] === b.opts[0];
     add(b.cat || 'draft', ok ? 1 : 0, 1);
     if (!ok) note(st.id, `${st.head}: ${b.fix}`, false);
   }
   diary(st.id === 'fir' ? `FIR registered as ${C.rc}.` : 'Remand application filed.');
 }
-
 function resolveReply(st, id) {
   const r = S.sub.r || 0;
   const round = st.rounds[r];
   const o = round.options.find((x) => x.id === id);
   const res = round.rule(S, o);
   addObj(res.score, round.max);
-  const best = sum(round.max);
-  if (sum(res.score) < best) note(st.id, `At the remand hearing, Sood said: "${round.say.slice(0, 90)}…" Your answer was "${o.text}" The court: ${res.judge}`, false);
-  const entry = [['you', o.text]];
+  if (sum(res.score) < sum(round.max)) note(st.id, `At the remand hearing, Sood said: "${round.say.slice(0, 90)}…" Your answer was "${o.text}" The court: ${res.judge}`, false);
+  const entry = [['sood', round.say], ['you', o.text]];
   if (res.sood) entry.push(['sood', res.sood]);
   entry.push(['judge', res.judge]);
-  S.sub.log = [...(S.sub.log || []), [['sood', round.say], ...entry]];
+  const before = courtLines(st).length; // lines heard so far, including Sood's question
+  S.sub.log = [...(S.sub.log || []), entry];
   S.sub.r = r + 1;
   if (res.lose) { S.flags.released = true; S.sub.ended = true; }
+  S.sub.heard = before; // Sood's question was already heard; voice the reply onward
+}
+
+function togglePause() {
+  if (V.paused()) V.resume(); else if (V.speaking()) V.pause();
+  header();
 }
 
 document.addEventListener('click', (e) => {
   const t = e.target.closest('button, [data-mark]');
   if (!t) return;
   const st = S.cur ? byId[S.cur] : null;
+  if (t.id === 'pause') { togglePause(); return; }
+  if (t.id === 'settings' || t.hasAttribute('data-set')) { openSettings(); return; }
   if (t.id === 'begin') { S.started = true; save(); go(); return; }
-  if (t.id === 'restart') { if (S.done.length && !S.cur?.startsWith('review') && t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = 'Click again to clear your progress'; return; } localStorage.removeItem(KEY); S = helpers(fresh()); S.started = true; save(); view = 'step'; openDoc = null; go(); return; }
+  if (t.id === 'restart') {
+    if (S.done.length && S.cur !== 'review' && t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = 'Click again to clear your progress'; return; }
+    V.stop(); localStorage.removeItem(KEY); S = helpers(fresh()); S.started = true; played = ''; save(); view = 'step'; openDoc = null; go(); return;
+  }
   if (t.dataset.doc) {
     const k = t.dataset.doc;
-    if (!S.read.has(k)) { S.read.add(k); if (!S.done.includes('read1') || S.cur === 'read1') S.clock += DOCS[k].read * 60000; save(); }
+    V.stop();
+    if (!S.read.has(k)) { S.read.add(k); if (S.cur === 'read1' || S.cur === 'read2') S.clock += DOCS[k].read * 60000; save(); }
     openDoc = k; view = 'doc'; render(); $('#stage').focus(); showPane('stage'); return;
   }
   if (t.hasAttribute('data-back')) { view = 'step'; openDoc = null; render(); return; }
   if (t.dataset.mark) { toggleMark(t); return; }
   if (t.dataset.law) { openLaw(t.dataset.law); return; }
-  if (t.id === 'lawclose') { $('#law').close(); return; }
+  if (t.dataset.close) { closeDlg(t.closest('dialog')); return; }
+  if (t.dataset.test) { V.test(t.dataset.test); return; }
+  if (t.dataset.clearphoto) { try { localStorage.removeItem('caseDesk.photo.' + t.dataset.clearphoto); } catch (er) { /* none */ } paintSettings(); render(); return; }
   if (!st) return;
   const a = t.dataset.act;
-  if (a === 'more') { S.sub.n = (S.sub.n || 1) + 1; save(); stage(); return; }
-  if (a === 'all') { S.sub.n = 99; save(); stage(); return; }
-  if (a === 'endscene') { if (st.on) st.on(S); if (st.diary) diary(st.diary(S)); finish(st.id); return; }
-  if (a === 'advance') { finish(st.id); return; }
-  if (a === 'next') { finish(st.id); return; }
-  if (t.dataset.pick && st.type === 'choose') { resolveChoose(st, t.dataset.pick); save(); render(); return; }
+  if (a === 'more') { V.stop(); S.sub.n = (S.sub.n || 1) + 1; save(); stage(); return; }
+  if (a === 'all') { V.stop(); S.sub.n = 99; played = `${st.id}:${txt(st.lines).length}`; save(); stage(); return; }
+  if (a === 'replay') { played = ''; V.stop(); stage(); return; }
+  if (a === 'courtnext') { V.stop(); S.sub.heard = (S.sub.heard || 0) + 1; save(); stage(); return; }
+  if (a === 'courtall') { V.stop(); S.sub.heard = 999; save(); stage(); return; }
+  if (a === 'endscene') { V.stop(); if (st.on) st.on(S); if (st.diary) diary(st.diary(S)); finish(st.id); return; }
+  if (a === 'advance' || a === 'next') { V.stop(); finish(st.id); return; }
+  if (t.dataset.pick && st.type === 'choose') { V.stop(); resolveChoose(st, t.dataset.pick); save(); render(); return; }
   if (t.dataset.tog) {
     const sel = S.sub.sel || (S.sub.sel = []);
     const i = sel.indexOf(t.dataset.tog);
@@ -461,13 +560,14 @@ document.addEventListener('click', (e) => {
     save(); stage(); return;
   }
   if (a === 'confirm') {
+    V.stop();
     if (st.type === 'pick') resolvePick(st, S.sub.sel);
     if (st.type === 'check') resolveCheck(st, S.sub.sel);
     if (st.type === 'draft') resolveDraft(st, S.sub.sel);
     S.sub.ok = true; save(); render(); return;
   }
-  if (t.dataset.reply) { resolveReply(st, t.dataset.reply); save(); render(); return; }
-  if (a === 'endcourt') { if (st.on) st.on(S); diary(S.flags.released ? 'Remand refused; arrest held illegal; A-2 released.' : S.flags.pc ? `A-2 remanded to CBI custody for ${S.flags.pc} days.` : 'A-2 remanded to judicial custody for 14 days.'); finish(st.id); return; }
+  if (t.dataset.reply) { V.stop(); resolveReply(st, t.dataset.reply); save(); render(); return; }
+  if (a === 'endcourt') { V.stop(); if (st.on) st.on(S); diary(S.flags.released ? 'Remand refused; arrest held illegal; A-2 released.' : S.flags.pc ? `A-2 remanded to CBI custody for ${S.flags.pc} days.` : 'A-2 remanded to judicial custody for 14 days.'); finish(st.id); return; }
   if (t.dataset.ans) {
     const q = st.qs.find((x) => x.id === t.dataset.ans);
     const ans = S.sub.ans || (S.sub.ans = {});
@@ -481,18 +581,31 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('change', (e) => {
   const s = e.target.closest('select[data-blank]');
-  if (!s) return;
-  const sel = S.sub.sel || (S.sub.sel = {});
-  sel[s.dataset.blank] = s.value;
-  save();
-  const st = byId[S.cur];
-  const keys = Object.keys(st.blanks);
-  const btn = document.querySelector('[data-act="confirm"]');
-  if (btn) btn.disabled = !keys.every((k) => sel[k]);
-  const m = btn && btn.nextElementSibling; if (m) m.textContent = `${keys.filter((k) => sel[k]).length} of ${keys.length} filled`;
+  if (s) {
+    const sel = S.sub.sel || (S.sub.sel = {});
+    sel[s.dataset.blank] = s.value; save();
+    const st = byId[S.cur]; const keys = Object.keys(st.blanks);
+    const btn = document.querySelector('[data-act="confirm"]');
+    if (btn) btn.disabled = !keys.every((k) => sel[k]);
+    const m = btn && btn.nextElementSibling; if (m) m.textContent = `${keys.filter((k) => sel[k]).length} of ${keys.length} filled`;
+    return;
+  }
+  const v = e.target.closest('[data-voicefor]');
+  if (v) { const p = V.prefsGet(); p.pick[v.dataset.voicefor] = v.value || undefined; V.prefsSet(p); header(); return; }
+  if (e.target.id === 'vOn') { V.prefsSet({ on: e.target.checked }); if (!e.target.checked) V.stop(); render(); return; }
+  if (e.target.id === 'vSpeed') { V.prefsSet({ speed: +e.target.value }); return; }
+  const f = e.target.closest('input[type=file][data-photo]');
+  if (f && f.files[0]) setPhoto(f.dataset.photo, f.files[0]);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'lawq') paintLawList(e.target.value);
 });
 
 document.addEventListener('keydown', (e) => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (e.key === ' ' && !['input', 'select', 'textarea', 'button'].includes(tag) && !e.target.closest('[data-mark]') && !$('dialog[open]')) {
+    e.preventDefault(); togglePause(); return;
+  }
   if (e.key === 'Enter' || e.key === ' ') {
     const m = e.target.closest && e.target.closest('[data-mark]');
     if (m) { e.preventDefault(); toggleMark(m); }
@@ -509,13 +622,73 @@ function toggleMark(el) {
   save(); header(); tray(); notes();
 }
 
+// ---------- law desk ----------
+function marked(t) {
+  return esc(t).replace(/\[\[([\s\S]*?)\]\]/g, '<mark>$1</mark>').split('\n').map((p) => `<p>${p}</p>`).join('');
+}
+function lawEntry(k, open) {
+  const L = LAW[k];
+  const p = L.pair;
+  return `<details class="lawent" ${open ? 'open' : ''}><summary><b>${esc(L.t)}</b>${L.old ? ` <span>${esc(L.old)}</span>` : ''}</summary>
+    <p class="gist">${esc(L.g)}</p>
+    ${p ? `<div class="pair ${p.b ? '' : 'one'}"><section class="new"><h4>${esc(p.a.no)}</h4><p class="hd">${esc(p.a.head)}</p>${marked(p.a.text)}</section>
+    ${p.b ? `<section class="old"><h4>${esc(p.b.no)}</h4><p class="hd">${esc(p.b.head)}</p>${marked(p.b.text)}</section>` : ''}</div>
+    <p class="lnote">${esc(p.note)}</p>` : ''}</details>`;
+}
+const GROUPS = [['BNSS and CrPC', /^bnss/], ['Evidence: BSA and Evidence Act', /^bsa/], ['Offences: IPC and BNS', /^ipc/], ['Prevention of Corruption Act', /^pc/], ['Constitution and rulings', /^(art|lalita|mihir|antil|suda|wadhawan|agarwal|neogy|kulkarni)/]];
+function paintLawList(q = '') {
+  const ql = q.trim().toLowerCase();
+  const keys = Object.keys(LAW).filter((k) => !ql || JSON.stringify(LAW[k]).toLowerCase().includes(ql));
+  $('#lawbody').innerHTML = GROUPS.map(([g, re]) => { const ks = keys.filter((k) => re.test(k)); return ks.length ? `<h3 class="grp">${esc(g)}</h3>${ks.map((k) => lawEntry(k, !!ql && ks.length < 3)).join('')}` : ''; }).join('') || '<p class="muted">Nothing matches.</p>';
+}
 function openLaw(k) {
   const d = $('#law');
-  const keys = k === '*' ? Object.keys(LAW) : [k];
-  $('#lawbody').innerHTML = keys.map((x) => `<div class="lawent"><h3>${esc(LAW[x].t)}${LAW[x].old ? ` <span>${esc(LAW[x].old)}</span>` : ''}</h3><p>${esc(LAW[x].g)}</p></div>`).join('');
-  $('#lawtitle').textContent = k === '*' ? 'Law desk' : LAW[k].t;
-  if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  if (k === '*') {
+    $('#lawtitle').textContent = 'Law desk';
+    $('#lawsearch').hidden = false; $('#lawq').value = '';
+    paintLawList('');
+  } else {
+    $('#lawtitle').textContent = LAW[k].t;
+    $('#lawsearch').hidden = true;
+    $('#lawbody').innerHTML = lawEntry(k, true);
+  }
+  if (V.speaking()) V.pause(), header();
+  openDlg(d);
 }
+function openDlg(d) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); }
+function closeDlg(d) { if (d.close) d.close(); else d.removeAttribute('open'); }
+
+// ---------- cast and voices ----------
+function paintSettings() {
+  const p = V.prefsGet();
+  const vs = V.allVoices();
+  const ind = V.hasIndian();
+  const ppl = ['narrator', 'you', 'mehra', 'ps', 'bajaj', 'sood', 'judge', 'imm'];
+  $('#setbody').innerHTML = `
+    <p class="${ind ? '' : 'warn'}">${ind ? `Indian English voices found: ${esc(V.indian().map((v) => v.name.replace(/^Microsoft /, '').replace(/ Online \(Natural\)/, '')).join(', '))}.` : 'No Indian English voice in this browser. Open the case in Microsoft Edge for Neerja and Prabhat, or pick other voices below.'}</p>
+    <label class="row"><input type="checkbox" id="vOn" ${p.on ? 'checked' : ''}> Speak the scenes</label>
+    <label class="row">Speed <input type="range" id="vSpeed" min="0.8" max="1.3" step="0.05" value="${p.speed}"></label>
+    <table class="t cast"><tr><th>Who</th><th>Voice</th><th></th></tr>
+    ${ppl.map((k) => { const cur = V.voiceFor(k).v; return `<tr><td>${esc(k === 'narrator' ? 'Narrator' : C.cast[k])}</td><td><select data-voicefor="${k}" id="vf-${k}"><option value="">Automatic${cur ? ` (${esc(cur.name.replace(/^Microsoft /, ''))})` : ''}</option>${vs.map((v) => `<option value="${esc(v.name)}" ${p.pick[k] === v.name ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft /, ''))} · ${esc(v.lang)}</option>`).join('')}</select></td><td><button class="ghost sm" data-test="${k}">Hear</button></td></tr>`; }).join('')}</table>
+    <h3>Faces</h3>
+    <p class="muted">The faces are drawn. To use a photo instead, choose one for any character; it stays in this browser only.</p>
+    <ul class="photos">${Object.keys(PORTRAIT).map((k) => `<li>${face(k, 'sm')}<span>${esc(C.cast[k])}</span><label class="ghost sm file">Choose photo<input type="file" accept="image/*" data-photo="${k}" id="ph-${k}"></label>${photo(k) ? `<button class="ghost sm" data-clearphoto="${k}">Use drawing</button>` : ''}</li>`).join('')}</ul>`;
+}
+function openSettings() { paintSettings(); openDlg($('#set')); }
+function setPhoto(k, file) {
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    const w = 400, h = 500, s = Math.max(w / img.width, h / img.height);
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(img, (w - img.width * s) / 2, (h - img.height * s) / 2, img.width * s, img.height * s);
+    try { localStorage.setItem('caseDesk.photo.' + k, c.toDataURL('image/jpeg', 0.82)); } catch (e) { /* storage full */ }
+    URL.revokeObjectURL(url); paintSettings(); render();
+  };
+  img.src = url;
+}
+V.onVoices(() => { if (S) { header(); if ($('#set')?.open) paintSettings(); if (!S.started || byId[S.cur]?.type) stage(); } });
 
 // Phone layout: three panes behind tabs.
 function showPane(p) {
@@ -525,7 +698,7 @@ function showPane(p) {
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-pane]'); if (b) showPane(b.dataset.pane); });
 
 // Test hook for automated play-throughs.
-globalThis.CaseDesk = { get S() { return S; }, STEPS, CLUES, DOCS, go, render };
+globalThis.CaseDesk = { get S() { return S; }, STEPS, CLUES, DOCS, LAW, go, render, V };
 
 S = load() || helpers(fresh());
 S.started = false;
