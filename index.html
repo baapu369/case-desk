@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case Desk</title>
+<meta name="claude:search" content="A text-based criminal investigation simulator for Indian criminal procedure. You play the investigating officer in a bank fraud case: read the bank's complaint and papers, flag clues, register the FIR, choose first moves, make an arrest and argue remand before a Magistrate, then get a supervisor's review. Looks like a dark case desk with paper documents, a case clock and a case diary. Similar to a legal drama or detective case-file game.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Kalam:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/desk.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>Case Desk</b><span id="chap">Chapter 1</span></div>
+  <div class="clockbox"><span class="lbl">Case clock</span><span id="clock">Mon 12 Jan, 10:40</span></div>
+  <div id="due" class="due">Complaint received</div>
+</header>
+<main class="desk">
+  <aside id="tray" class="pane" aria-label="The file"></aside>
+  <section id="stage" class="pane" tabindex="-1" aria-live="polite"><p class="muted">Loading the file…</p></section>
+  <aside id="notes" class="pane" aria-label="Case notes and diary"></aside>
+</main>
+<nav class="tabs" aria-label="Panes">
+  <button data-pane="tray">File</button>
+  <button data-pane="stage">Case</button>
+  <button data-pane="notes">Notes</button>
+</nav>
+<dialog id="law">
+  <div class="lawhead"><h2 id="lawtitle">Law desk</h2><button id="lawclose" class="ghost">Close</button></div>
+  <div id="lawbody"></div>
+  <p class="muted small">Summaries, not the bare text. Check the bare Act before relying on them.</p>
+</dialog>
+<script type="module" src="js/desk.js"></script>
+</body>
+</html>
