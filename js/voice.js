@@ -28,9 +28,12 @@ const listeners = new Set();
 export const onVoices = (f) => listeners.add(f);
 
 export const available = () => !!SS && voices.length > 0;
-export const indian = () => voices.filter((v) => /en-IN|hi-IN/i.test(v.lang));
+const IN = /en[-_]IN/i, HI = /hi[-_]IN/i, EN = /^en/i;
+export const indian = () => voices.filter((v) => IN.test(v.lang) || HI.test(v.lang));
 export const allVoices = () => voices.filter((v) => /^en|^hi/i.test(v.lang));
-export const hasIndian = () => voices.some((v) => /en-IN/i.test(v.lang));
+// the device's own voice is used when it has no Indian English one (tablets and phones often have none)
+const english = (re) => voices.find((x) => re.test(x.lang.replace('_', '-')));
+export const hasIndian = () => voices.some((v) => IN.test(v.lang));
 export const prefsGet = () => prefs;
 export function prefsSet(p) { Object.assign(prefs, p); savePrefs(); }
 
@@ -39,12 +42,14 @@ export function voiceFor(who) {
   const picked = prefs.pick[who] && voices.find((v) => v.name === prefs.pick[who]);
   if (picked) return { v: picked, c };
   for (const w of c.want) {
-    const v = w.includes('-') ? voices.find((x) => x.lang.toLowerCase() === w.toLowerCase()) : voices.find((x) => x.name.includes(w) && /en-IN|hi-IN/i.test(x.lang));
+    const v = w.includes('-') ? voices.find((x) => x.lang.replace('_', '-').toLowerCase() === w.toLowerCase()) : voices.find((x) => x.name.includes(w) && (IN.test(x.lang) || HI.test(x.lang)));
     if (v) return { v, c };
   }
-  return { v: voices.find((x) => /en-IN/i.test(x.lang)) || null, c };
+  return { v: voices.find((x) => IN.test(x.lang)) || english(/^en-GB/i) || english(/^en-US/i) || english(EN) || voices.find((x) => x.default) || null, c };
 }
-export const ready = () => prefs.on && available() && !!voiceFor('narrator').v;
+// speech works even where the browser lists no voices yet: the line is then spoken in its default voice
+export const ready = () => prefs.on && !!SS;
+export const fallback = () => ready() && !hasIndian();
 
 // ---- one line at a time ----
 let job = null; // { text, who, pos, paused, done, fail, onWord }
@@ -66,7 +71,7 @@ function speakFrom(j) {
   j.word = base;
   const { v, c } = voiceFor(j.who);
   const u = new SpeechSynthesisUtterance(chunk);
-  if (v) { u.voice = v; u.lang = v.lang; }
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-IN';
   u.pitch = c.pitch; u.rate = c.rate * prefs.speed;
   u.onboundary = (e) => { if (e.name && e.name !== 'word') return; j.word = base + e.charIndex; j.onWord && j.onWord(j.word); };
   u.onend = () => { if (j !== job || j.paused) return; j.pos = cur.end; j.word = j.pos; speakFrom(j); };

@@ -15,7 +15,7 @@
   <div class="brand"><b>Case Desk</b><span id="chap">Chapter 1</span></div>
   <div class="clockbox"><span class="lbl">Case clock</span><span id="clock">Mon 12 Jan, 10:40</span></div>
   <div id="due" class="due">Complaint received</div>
-  <div class="tools"><button id="pause" class="ghost" aria-pressed="false" title="Pause or resume the voice (Space)">Pause</button><button id="settings" class="ghost">Cast and voices</button></div>
+  <div class="tools"><button id="pause" class="ghost" aria-pressed="false" title="Pause or resume the voice (Space)">Pause</button><button id="settings" class="ghost">Cast and voices</button><button id="progress" class="ghost">Save or load</button></div>
 </header>
 <main class="desk">
   <aside id="tray" class="pane" aria-label="The file"></aside>
@@ -32,6 +32,10 @@
   <div id="lawsearch"><input id="lawq" type="search" placeholder="Search sections, words or rulings" aria-label="Search the law desk"></div>
   <p class="muted small">New law on the left, old on the right. Changed words are marked. Texts compared with published bare Acts, December 2026.</p>
   <div id="lawbody"></div>
+</dialog>
+<dialog id="prog" aria-labelledby="progtitle">
+  <div class="lawhead"><h2 id="progtitle">Save or load progress</h2><button class="ghost" data-close="1">Close</button></div>
+  <div id="progbody"></div>
 </dialog>
 <dialog id="set" aria-labelledby="settitle">
   <div class="lawhead"><h2 id="settitle">Cast and voices</h2><button class="ghost" data-close="1">Close</button></div>

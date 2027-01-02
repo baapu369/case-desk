@@ -3,6 +3,7 @@
 import { CHAPTER as C, CLUES, DOCS, STEPS, REVIEW } from './data/ch1.js';
 import { LAW } from './data/law.js';
 import * as V from './voice.js';
+import { openProgress } from './progress.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -159,8 +160,10 @@ function docHTML(k) {
 }
 
 function voiceBanner() {
-  if (V.ready() || !V.prefsGet().on || S.sub.noBanner) return '';
-  return `<div class="banner"><p>Voices work in Microsoft Edge, which has Indian English voices. In this browser the case runs as text.</p><button class="ghost" data-set>Choose voices</button></div>`;
+  if (!V.prefsGet().on || S.sub.noBanner) return '';
+  if (!V.ready()) return `<div class="banner"><p>This browser cannot speak, so the case runs as text.</p><button class="ghost" data-set>Voice settings</button></div>`;
+  if (!V.fallback() || V.prefsGet().hideTip) return '';
+  return `<div class="banner"><p>The voices use this device's own English voice. Indian English voices sound best: on a tablet or phone, add English (India) in the device's text-to-speech settings, then reopen the case. On a computer, Microsoft Edge has them.</p><button class="ghost" data-set>Choose voices</button> <button class="ghost" data-nobanner="1">Hide this</button></div>`;
 }
 
 function stage() {
@@ -193,7 +196,7 @@ function cover() {
       <div class="red">SECRET</div>
       <div class="faces">${['mehra', 'bajaj', 'sood'].map((k) => face(k, 'md')).join('')}</div>
       <p>A bank fraud complaint has reached your desk. Over four days you will register the case, choose your first moves, make an arrest and defend it before a Magistrate. Every choice goes into the case diary, and the accused's counsel will read all of it.</p>
-      <p class="muted">Chapter ${C.no}: ${esc(C.stage)}. The people and the case are made up. The law is real and current as of December 2026. ${V.hasIndian() ? 'Voices are on.' : 'Open it in Microsoft Edge to hear the voices.'}</p>
+      <p class="muted">Chapter ${C.no}: ${esc(C.stage)}. The people and the case are made up. The law is real and current as of December 2026. ${!V.ready() ? 'This browser cannot speak, so the case runs as text.' : V.hasIndian() ? 'Voices are on.' : "Voices are on, in this device's own English voice."}</p>
       <button class="primary" id="begin">${S.done.length ? 'Resume the case' : 'Open the file'}</button>
       ${S.done.length ? '<button class="ghost" id="restart">Start over</button>' : ''}
     </div></div>`;
@@ -526,6 +529,8 @@ document.addEventListener('click', (e) => {
   const st = S.cur ? byId[S.cur] : null;
   if (t.id === 'pause') { togglePause(); return; }
   if (t.id === 'settings' || t.hasAttribute('data-set')) { openSettings(); return; }
+  if (t.dataset.nobanner) { V.prefsSet({ hideTip: true }); render(); return; }
+  if (t.id === 'progress') { openProgress(() => { save(); if (V.speaking()) { V.pause(); header(); } }); return; }
   if (t.id === 'begin') { S.started = true; save(); go(); return; }
   if (t.id === 'restart') {
     if (S.done.length && S.cur !== 'review' && t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = 'Click again to clear your progress'; return; }
@@ -665,7 +670,7 @@ function paintSettings() {
   const ind = V.hasIndian();
   const ppl = ['narrator', 'you', 'mehra', 'ps', 'bajaj', 'sood', 'judge', 'imm'];
   $('#setbody').innerHTML = `
-    <p class="${ind ? '' : 'warn'}">${ind ? `Indian English voices found: ${esc(V.indian().map((v) => v.name.replace(/^Microsoft /, '').replace(/ Online \(Natural\)/, '')).join(', '))}.` : 'No Indian English voice in this browser. Open the case in Microsoft Edge for Neerja and Prabhat, or pick other voices below.'}</p>
+    <p class="${ind ? '' : 'warn'}">${ind ? `Indian English voices found: ${esc(V.indian().map((v) => v.name.replace(/^Microsoft /, '').replace(/ Online \(Natural\)/, '')).join(', '))}.` : 'No Indian English voice on this device, so its own English voice is used. On a tablet or phone, add English (India) in the device\'s text-to-speech settings. On a computer, Microsoft Edge has Neerja and Prabhat. You can also pick voices below.'}</p>
     <label class="row"><input type="checkbox" id="vOn" ${p.on ? 'checked' : ''}> Speak the scenes</label>
     <label class="row">Speed <input type="range" id="vSpeed" min="0.8" max="1.3" step="0.05" value="${p.speed}"></label>
     <table class="t cast"><tr><th>Who</th><th>Voice</th><th></th></tr>
