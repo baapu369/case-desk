@@ -107,7 +107,7 @@ const who = (k) => C.cast[k] || k;
 function lawChip(k) { const L = LAW[k]; return `<button class="chip" data-law="${k}">${esc(L.t)}${L.old && L.old !== 'new' && !/Court|Bench|J$|JJ$|Constitution|savings|added/.test(L.old) ? ` <span>${esc(L.old)}</span>` : ''}</button>`; }
 function strip(keys = []) {
   if (!keys.length) return '';
-  return `<div class="strip" aria-label="Sections under discussion"><span class="lbl">In play</span>${keys.map(lawChip).join('')}</div>`;
+  return `<div class="strip" aria-label="Sections under discussion"><span class="lbl">In play <i>tap one for old beside new</i></span>${keys.map(lawChip).join('')}</div>`;
 }
 
 function deadline() {
@@ -172,8 +172,18 @@ function stage() {
   if (!S.started) { el.innerHTML = cover(); return; }
   const st = byId[S.cur];
   if (!st) { el.innerHTML = ''; return; }
-  el.innerHTML = voiceBanner() + strip(inPlay(st)) + R[st.type](st);
+  let body = R[st.type](st);
+  // a question: a button by it that opens only the sections it turns on, new law beside old
+  if (ASKS.has(st.type)) { const ks = qKeys(st); if (ks.length) { const btn = `<button class="qlaw ghost" data-lawset="${ks.join(',')}">Old and new sections for this question</button>`; body = body.includes('</h2>') ? body.replace('</h2>', '</h2>' + btn) : body.replace('<p class="cue">', btn + '<p class="cue">'); } }
+  el.innerHTML = voiceBanner() + strip(inPlay(st)) + body;
   after(st);
+}
+const ASKS = new Set(['choose', 'check', 'pick', 'calc', 'draft', 'court']);
+// the sections a question turns on: this round's first (in court), then the step's; sections with old and new text first
+function qKeys(st) {
+  const r = st.type === 'court' && st.rounds[S.sub.r || 0] ? st.rounds[S.sub.r || 0].law || [] : [];
+  const ks = [...new Set([...r, ...(st.law || [])])].filter((k) => LAW[k]);
+  return [...ks.filter((k) => LAW[k].pair), ...ks.filter((k) => !LAW[k].pair)];
 }
 function inPlay(st) {
   const k = [...(st.law || [])];
@@ -544,6 +554,7 @@ document.addEventListener('click', (e) => {
   }
   if (t.hasAttribute('data-back')) { view = 'step'; openDoc = null; render(); return; }
   if (t.dataset.mark) { toggleMark(t); return; }
+  if (t.dataset.lawset) { openLawSet(t.dataset.lawset.split(','), st && (st.type === 'court' ? 'the reply in court' : st.head)); return; }
   if (t.dataset.law) { openLaw(t.dataset.law); return; }
   if (t.dataset.close) { closeDlg(t.closest('dialog')); return; }
   if (t.dataset.test) { V.test(t.dataset.test); return; }
@@ -645,6 +656,14 @@ function paintLawList(q = '') {
   const ql = q.trim().toLowerCase();
   const keys = Object.keys(LAW).filter((k) => !ql || JSON.stringify(LAW[k]).toLowerCase().includes(ql));
   $('#lawbody').innerHTML = GROUPS.map(([g, re]) => { const ks = keys.filter((k) => re.test(k)); if (g.startsWith('Offences')) ks.sort((x, y) => parseInt(x.slice(3)) - parseInt(y.slice(3)) || x.localeCompare(y)); return ks.length ? `<h3 class="grp">${esc(g)}</h3>${ks.map((k) => lawEntry(k, !!ql && ks.length < 3)).join('')}` : ''; }).join('') || '<p class="muted">Nothing matches.</p>';
+}
+function openLawSet(keys, title) {
+  const ks = keys.filter((k) => LAW[k]); if (!ks.length) return;
+  $('#lawtitle').textContent = title ? `Sections for: ${title}` : 'Sections for this question';
+  $('#lawsearch').hidden = true;
+  $('#lawbody').innerHTML = `<p class="muted small">Only the sections this question turns on. New law on the left, old on the right; changed words are marked.</p>` + ks.map((k) => lawEntry(k, !!LAW[k].pair)).join('') + '<p><button class="ghost" data-law="*">Open the whole law desk</button></p>';
+  if (V.speaking()) V.pause(), header();
+  openDlg($('#law')); $('#lawbody').scrollTop = 0;
 }
 function openLaw(k) {
   const d = $('#law');
